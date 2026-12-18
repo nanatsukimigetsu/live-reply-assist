@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>その場で返答</title>
+<meta name="description" content="聞こえた発言を、話し終えるたびに要約し、回答案と質問案を出す">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="その場で返答">
+<meta name="theme-color" content="#101820">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{color-scheme:dark;--bg:#101820;--panel:#18242f;--line:#2a3a48;--ink:#eef2f5;--sub:#9fb0bf;--acc:#ffb020;--a:#5cc8ff;--q:#8be28b;--err:#ff7a7a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 14px 12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+h1{font-size:18px;margin:0;flex:1}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 14px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#mic{flex:1;min-height:56px;font-size:18px;font-weight:700;background:var(--acc);color:#1a1200;border:0}
+#mic.on{background:#e5484d;color:#fff}
+#status{font-size:13px;color:var(--sub);margin-top:6px}
+#live{margin-top:8px;min-height:1.6em;color:var(--sub);font-size:15px}
+#live b{color:var(--ink);font-weight:400}
+main{padding:12px 14px 40px;max-width:760px;margin:0 auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.said{font-size:13px;color:var(--sub);margin:0 0 6px}
+.sum{font-size:18px;font-weight:700;margin:0 0 8px}
+.lbl{font-size:13px;margin:8px 0 2px}
+.lbl.a{color:var(--a)}.lbl.q{color:var(--q)}
+ul{list-style:none;margin:0;padding:0}
+li{padding:8px 10px;margin:4px 0;border-radius:10px;background:#0f1a23;cursor:pointer}
+li.a{border-left:3px solid var(--a)}li.q{border-left:3px solid var(--q)}
+li.done{opacity:.55}
+.meta{font-size:12px;color:var(--sub);margin-top:6px}
+.err{color:var(--err)}
+.empty{color:var(--sub);text-align:center;padding:40px 10px}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;width:min(560px,94vw);padding:16px}
+dialog::backdrop{background:#000a}
+label{display:block;font-size:14px;margin:12px 0 4px}
+input,select,textarea{width:100%;font:16px/1.4 inherit;color:var(--ink);background:#0f1a23;border:1px solid var(--line);border-radius:10px;padding:10px}
+textarea{min-height:72px}
+.note{font-size:13px;color:var(--sub)}
+.chk{display:flex;gap:8px;align-items:center}.chk input{width:auto}
+form.typed{display:flex;gap:8px;margin-top:8px}form.typed input{flex:1}
+@media(prefers-reduced-motion:no-preference){#mic.on{animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.75}}}
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>その場で返答</h1>
+    <button id="cut" type="button" title="今の発言をここで区切って送る">区切る</button>
+    <button id="clear" type="button">消す</button>
+    <button id="gear" type="button" aria-label="設定">設定</button>
+  </div>
+  <div class="row" style="margin-top:10px"><button id="mic" type="button">聞き取り開始</button></div>
+  <div id="status">設定で API キーを入れてから「聞き取り開始」</div>
+  <div id="live"></div>
+  <form class="typed" id="typed"><input id="typedText" placeholder="文字で入れて試す（Enter で送る）" autocomplete="off"><button>送る</button></form>
+</header>
+<main id="list"><div class="empty">相手が話し終えるたびに、ここに要約・回答案・質問案が出ます。<br>案をタップするとコピーします。</div></main>
+
+<dialog id="dlg">
+  <form method="dialog" id="setForm">
+    <h2 style="margin:0 0 4px;font-size:18px">設定</h2>
+    <label for="apiKey">Claude API キー</label>
+    <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-...">
+    <div class="note">この端末のブラウザの中だけに保存し、Anthropic の API にだけ送ります。</div>
+    <label for="model">モデル</label>
+    <select id="model">
+      <option value="claude-opus-5-5">Claude Opus 5.5（既定・賢い）</option>
+      <option value="claude-sonnet-5-5">Claude Sonnet 5.5（速め）</option>
+      <option value="claude-haiku-5-5">Claude Haiku 5.5（最速・安い）</option>
+    </select>
+    <label class="chk"><input id="fast" type="checkbox"> 高速モード（Opus 5.5 のみ・料金 2 倍）</label>
+    <label for="pause">話し終えたとみなす無音の長さ（ミリ秒）</label>
+    <input id="pause" type="number" min="400" max="5000" step="100" value="1200">
+    <label for="scene">場面のメモ（任意）</label>
+    <textarea id="scene" placeholder="例：取引先との打ち合わせ。自分は導入の担当者。"></textarea>
+    <label for="ctxN">前の発言をいくつ一緒に送るか</label>
+    <input id="ctxN" type="number" min="0" max="20" value="6">
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button value="ok">閉じる</button></div>
+  </form>
+</dialog>
+
+<script type="module">
+import Anthropic from "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.17.0/+esm";
+{
+const $ = id => document.getElementById(id);
+const KEY = "sonoba-henntou-v1";
+
+// ---- 設定（この端末だけに保存） ----
+const defaults = {apiKey:"", model:"claude-opus-5-5", fast:false, pause:1200, scene:"", ctxN:6};
+let cfg = {...defaults};
+try { Object.assign(cfg, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch {}
+const fields = ["apiKey","model","pause","scene","ctxN"];
+function loadForm(){ for (const f of fields) $(f).value = cfg[f]; $("fast").checked = !!cfg.fast; }
+function saveForm(){
+  for (const f of fields) cfg[f] = $(f).value;
+  cfg.pause = Math.min(5000, Math.max(400, Number(cfg.pause) || 1200));
+  cfg.ctxN = Math.min(20, Math.max(0, Number(cfg.ctxN) || 0));
+  cfg.fast = $("fast").checked;
+  try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch {}
+  client = null;
+  setStatus(cfg.apiKey ? "準備できました" : "API キーが未設定です");
+}
+loadForm();
+$("gear").onclick = () => { loadForm(); $("dlg").showModal(); };
+$("dlg").addEventListener("close", saveForm);
+
+const setStatus = t => { $("status").textContent = t; };
+if (cfg.apiKey) setStatus("準備できました。「聞き取り開始」を押してください");
+
+// ---- Claude 呼び出し ----
+let client = null;
+const getClient = () => client ??= new Anthropic({apiKey: cfg.apiKey, dangerouslyAllowBrowser: true});
+
+const SYSTEM = `あなたは会話のその場で使う補助係です。マイクで拾った相手の発言（音声認識なので誤字・脱字・句読点抜けがある）を受け取り、すぐ使える案を返します。
+出力は次の形式の行だけ。前置き・見出し・空行・記号の飾りは書かない。
+S: 発言の要点を1文（40字以内）
+A: 自分がそのまま口に出せる回答案（1〜2文、自然な話し言葉）を2〜3行。方向性の違う案にする
+Q: 相手に返すと話が進む質問案（1文）を2行
+発言が短い相づち・言い間違い・雑音だけなら「S: （相づち）」の1行だけを返す。
+推測で事実（数字・日付・固有名詞）を作らない。分からないことは質問案で確かめる。`;
+
+const history = []; // これまでの発言（古い順）
+
+async function ask(text, card){
+  if (!cfg.apiKey) { card.fail("設定で API キーを入れてください"); return; }
+  const ctx = history.slice(-cfg.ctxN - 1, -1);
+  let user = "";
+  if (cfg.scene.trim()) user += `場面: ${cfg.scene.trim()}\n\n`;
+  if (ctx.length) user += "直前までの発言（古い順）:\n" + ctx.map(t => `- ${t}`).join("\n") + "\n\n";
+  user += `いま話し終えた発言:\n「${text}」`;
+
+  const params = {
+    model: cfg.model,
+    max_tokens: 4000,
+    system: SYSTEM,
+    messages: [{role: "user", content: user}],
+    output_config: {effort: "low"},   // 速さ優先
+  };
+  if (cfg.fast && cfg.model === "claude-opus-5-5") params.speed = "fast";
+  const t0 = performance.now();
+  let first = 0, buf = "";
+  try {
+    // Haiku 5.5 はサーバー側の代替モデル（fallbacks）を持たない
+    const stream = cfg.model === "claude-haiku-5-5"
+      ? getClient().messages.stream(params)
+      : getClient().beta.messages.stream({...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default"});
+    stream.on("text", d => { if (!first) first = performance.now(); buf += d; card.render(buf); });
+    const msg = await stream.finalMessage();
+    if (msg.stop_reason === "refusal") card.fail("このモデルは答えられませんでした");
+    else {
+      const sec = t => ((t - t0) / 1000).toFixed(1);
+      card.render(buf, `${msg.model.replace("claude-", "")}・最初の文字まで ${sec(first || performance.now())} 秒・完了 ${sec(performance.now())} 秒` + (msg.stop_reason === "max_tokens" ? "・途中で切れました" : ""));
+    }
+  } catch (e) {
+    let m = "エラー: " + (e?.message || e);
+    if (e instanceof Anthropic.AuthenticationError) m = "API キーが正しくありません（401）";
+    else if (e instanceof Anthropic.PermissionDeniedError) m = "このキーでは使えません（403）";
+    else if (e instanceof Anthropic.RateLimitError) m = "回数の上限に当たりました。少し待ってください（429）";
+    else if (e instanceof Anthropic.BadRequestError) m = "要求が受け付けられませんでした（400）: " + (e.message || "");
+    else if (e instanceof Anthropic.APIConnectionError) m = "通信できませんでした。電波を確かめてください";
+    card.fail(m);
+  }
+}
+
+// ---- 表示 ----
+function li(cls, text){
+  const el = document.createElement("li");
+  el.className = cls; el.textContent = text;
+  el.onclick = async () => { try { await navigator.clipboard.writeText(text); el.classList.add("done"); } catch {} };
+  return el;
+}
+function newCard(text){
+  const list = $("list");
+  list.querySelector(".empty")?.remove();
+  const c = document.createElement("section");
+  c.className = "card";
+  const said = document.createElement("p"); said.className = "said"; said.textContent = "「" + text + "」";
+  const sum = document.createElement("p"); sum.className = "sum"; sum.textContent = "…";
+  const la = document.createElement("div"); la.className = "lbl a"; la.textContent = "回答案"; la.hidden = true;
+  const ua = document.createElement("ul");
+  const lq = document.createElement("div"); lq.className = "lbl q"; lq.textContent = "質問案"; lq.hidden = true;
+  const uq = document.createElement("ul");
+  const meta = document.createElement("div"); meta.className = "meta";
+  c.append(said, sum, la, ua, lq, uq, meta);
+  list.prepend(c);
+  return {
+    render(raw, done){
+      const S = [], A = [], Q = [];
+      for (const line of raw.split("\n")) {
+        const m = line.trim().match(/^([SAQ])\s*[:：]\s*(.*)$/);
+        if (!m || !m[2]) continue;
+        ({S, A, Q})[m[1]].push(m[2]);
+      }
+      sum.textContent = S[0] || "…";
+      ua.replaceChildren(...A.map(t => li("a", t))); la.hidden = !A.length;
+      uq.replaceChildren(...Q.map(t => li("q", t))); lq.hidden = !Q.length;
+      if (done) meta.textContent = done;
+    },
+    fail(m){ meta.textContent = m; meta.className = "meta err"; if (sum.textContent === "…") sum.textContent = ""; }
+  };
+}
+function utter(text){
+  text = text.replace(/\s+/g, " ").trim();
+  if (text.length < 2) return;
+  history.push(text);
+  if (history.length > 50) history.shift();
+  ask(text, newCard(text));
+}
+
+// ---- 音声認識：無音が続いたら「話し終えた」とみなして 1 発言ずつ送る ----
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, full = "", sent = 0, timer = 0, wake = null;
+
+function flush(){
+  clearTimeout(timer);
+  const t = full.slice(sent);
+  sent = full.length;
+  $("live").textContent = "";
+  utter(t);
+}
+function startRec(){
+  rec = new SR();
+  rec.lang = "ja-JP";
+  rec.continuous = true;
+  rec.interimResults = true;
+  full = ""; sent = 0;
+  rec.onresult = e => {
+    let s = "";
+    for (let i = 0; i < e.results.length; i++) s += e.results[i][0].transcript;
+    full = s;
+    if (sent > full.length) sent = full.length;   // 認識が前の文を直して短くなったとき
+    const now = full.slice(sent);
+    $("live").replaceChildren("聞き取り中: ", Object.assign(document.createElement("b"), {textContent: now}));
+    clearTimeout(timer);
+    if (now.trim()) timer = setTimeout(flush, cfg.pause);
+  };
+  rec.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") { stop(); setStatus("マイクが許可されていません。設定アプリで Safari のマイクを許可してください"); }
+    else if (e.error !== "no-speech" && e.error !== "aborted") setStatus("音声認識のエラー: " + e.error);
+  };
+  rec.onend = () => {
+    // iPhone は途中で認識が止まることがあるので、残りを送ってから続ける
+    if (full.slice(sent).trim()) flush();
+    if (listening) { try { startRec(); } catch { stop(); } }
+  };
+  rec.start();
+}
+async function start(){
+  if (!SR) { setStatus("このブラウザは音声認識に対応していません（iPhone は Safari で開いてください）"); return; }
+  if (!cfg.apiKey) { $("gear").click(); return; }
+  listening = true;
+  try { startRec(); } catch (e) { listening = false; setStatus("開始できませんでした: " + e.message); return; }
+  $("mic").textContent = "聞き取り停止"; $("mic").classList.add("on");
+  setStatus(`聞き取り中。${(cfg.pause/1000).toFixed(1)} 秒黙ると 1 発言として送ります`);
+  try { wake = await navigator.wakeLock?.request("screen"); } catch {}
+}
+function stop(){
+  listening = false;
+  try { rec?.stop(); } catch {}
+  $("mic").textContent = "聞き取り開始"; $("mic").classList.remove("on");
+  setStatus("止めました");
+  try { wake?.release(); } catch {} wake = null;
+}
+$("mic").onclick = () => listening ? stop() : start();
+$("cut").onclick = () => { if (full.slice(sent).trim()) flush(); };
+$("clear").onclick = () => { history.length = 0; $("list").replaceChildren(); };
+$("typed").onsubmit = e => { e.preventDefault(); const t = $("typedText").value; $("typedText").value = ""; utter(t); };
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState === "visible" && listening && !wake) { try { wake = await navigator.wakeLock?.request("screen"); } catch {} }
+});
+}
+</script>
+</body>
+</html>
